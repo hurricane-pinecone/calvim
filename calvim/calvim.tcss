@@ -1,0 +1,115 @@
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+#top {
+    height: 1;
+    padding: 0 1;
+    margin-top: 1;
+}
+#month-title { width: 15; content-align: center middle; }  /* fixed: "September 2026" fits, and nothing re-lays out */
+.arrow { width: 3; content-align: center middle; color: $text-muted; text-style: bold; }
+.arrow:hover { color: $accent; background: $boost; }
+
+#body { height: 1fr; padding: 1 1 0 1; }
+
+#month { width: 1fr; }
+
+#weekdays {
+    grid-size: 7 1;
+    grid-gutter: 0 1;
+    height: 1;
+}
+.weekday {
+    width: 1fr;
+    color: $text-muted;
+    text-style: bold;
+    padding: 0 1;
+}
+
+#days {
+    grid-size: 7 6;
+    grid-gutter: 0 1;
+    height: 1fr;
+}
+
+.day {
+    height: 1fr;
+    width: 1fr;
+    padding: 0 1;
+    border-top: solid $panel-lighten-2;
+}
+.day.weekend { background: $panel; }
+.day.outside { color: $text-muted; }
+.day.selected {
+    background: $accent 14%;
+    border-top: solid $accent;
+}
+
+#agenda {
+    width: 34;
+    height: 1fr;
+    margin-left: 2;
+    padding: 1 2;
+    background: $panel;
+    border-left: tall $panel-lighten-2;
+}
+#agenda.focused { border-left: tall $accent; }
+
+#status {
+    height: 1;
+    background: $panel;
+}
+
+#command {
+    dock: bottom;
+    height: 3;
+    border: tall $accent;
+    background: $panel;
+}
+
+/* ------------------------------------------------------------ dialogs */
+EventForm, Confirm, HelpScreen {
+    align: center middle;
+    background: $background 60%;
+}
+
+#form, #confirm, #help {
+    width: 64;
+    height: auto;
+    max-height: 90%;
+    padding: 1 2;
+    background: $surface;
+    border: tall $accent;
+}
+#confirm { width: 56; }
+#help { width: 76; }
+
+#form-title, #help-title, #question {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.field {
+    color: $text-muted;
+    margin-top: 1;
+}
+.row { height: auto; }
+.col { width: 1fr; height: auto; margin-right: 1; }
+.col.wide { width: 2fr; }
+
+#form Input { border: tall $panel-lighten-2; background: $panel; }
+#form Input.current { border: tall $accent; }
+#form.inserting Input.current { border: tall $secondary; background: $surface-lighten-1; }
+#form Checkbox.current { background: $boost; text-style: bold; }
+#form Select > SelectCurrent { border: tall $panel-lighten-2; background: $panel; }
+#form Select.current > SelectCurrent { border: tall $accent; }
+#mode { margin-top: 1; }
+#form Input:disabled { opacity: 50%; }
+#form Checkbox { margin-top: 1; background: transparent; border: none; }
+#form Select { margin-top: 0; }
+
+#error { color: $error; margin-top: 1; height: auto; }
+.hint { color: $text-muted; margin-top: 1; }
