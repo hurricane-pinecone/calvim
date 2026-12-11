@@ -110,3 +110,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python tests/test_store.py
 .venv/bin/python tests/test_app.py
 ```
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).

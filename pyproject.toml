@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "A terminal calendar with vim keys, repeating events, and public and school holidays"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "textual>=8",
     "icalendar>=6",
