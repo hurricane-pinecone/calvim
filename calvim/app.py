@@ -6,7 +6,6 @@ import calendar
 import datetime as dt
 import os
 import time
-import tomllib
 from pathlib import Path
 
 from rich.text import Text
@@ -19,26 +18,13 @@ from textual.widgets import Checkbox, Input, Label, Select, Static
 from textual.widgets._select import SelectOverlay
 
 from . import holidays_src
-from .parse import format_time, parse_date, parse_time
+from .config import CONFIG_FILE, load_config, save_config  # noqa: F401
+from .notify import default_reminder
+from .parse import format_duration, format_time, parse_date, parse_duration, parse_time
 from .store import CUSTOM_REPEAT, LOCAL_CALENDAR, LOCAL_TZ, REPEATS, CalendarInfo, Occurrence, Store
 from .theme import CALENDAR_HUES, colors_mtime, load_palette, textual_theme
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "calvim"
-CONFIG_FILE = CONFIG_DIR / "config.toml"
 WEEKDAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-
-
-def load_config() -> dict:
-    try:
-        return tomllib.loads(CONFIG_FILE.read_text())
-    except (OSError, tomllib.TOMLDecodeError):
-        return {}
-
-
-def save_config(config: dict) -> None:
-    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f'{k} = "{str(v).replace(chr(34), "")}"' for k, v in config.items()]
-    CONFIG_FILE.write_text("\n".join(lines) + "\n")
 
 
 def clip(text: str, width: int) -> str:
@@ -217,6 +203,8 @@ class Agenda(Static):
             head.append(time_label(occ, day), style=f"bold {p['cyan']}")
             if occ.recurring:
                 head.append(" ↻", style=p["dark_foreground"])
+            if occ.reminder is not None:
+                head.append(f" · {format_duration(occ.reminder)}", style=p["dark_foreground"])
             head.stylize(line_style)
             out.append_text(head)
             out.append("\n")
@@ -295,17 +283,20 @@ class EventForm(ModalScreen[dict | None]):
     repeating event: its date stays put), or one (one occurrence of it)."""
 
     BINDINGS = [("ctrl+s", "save", "Save")]
-    FIELD_IDS = ("title", "date", "start", "end", "all_day", "repeat", "until", "location", "notes", "calendar")
+    FIELD_IDS = ("title", "date", "start", "end", "all_day", "remind_on", "remind", "repeat", "until",
+                 "location", "notes", "calendar")
 
     def __init__(self, *, title: str, date: dt.date, start: dt.time, end: dt.time, all_day: bool,
                  location: str, notes: str, calendars: list[CalendarInfo], calendar_id: str,
-                 heading: str, mode: str = "new", repeat: str = "none", until: dt.date | None = None) -> None:
+                 heading: str, mode: str = "new", repeat: str = "none", until: dt.date | None = None,
+                 remind_on: bool = True, remind_text: str = "10m") -> None:
         super().__init__()
         self.values = dict(title=title, date=date, start=start, end=end, all_day=all_day,
                            location=location, notes=notes)
         self.calendars, self.calendar_id = calendars, calendar_id
         self.heading, self.mode = heading, mode
         self.repeat, self.until = repeat, until
+        self.remind_on, self.remind_text = remind_on, remind_text
 
     def compose(self) -> ComposeResult:
         v = self.values
@@ -328,7 +319,12 @@ class EventForm(ModalScreen[dict | None]):
                 with Vertical(classes="col"):
                     yield Label("End", classes="field")
                     yield VimInput(format_time(v["end"]), id="end", placeholder="10:30", disabled=v["all_day"])
-            yield Checkbox("All day", v["all_day"], id="all_day")
+            with Horizontal(classes="row", id="flags"):
+                yield Checkbox("All day", v["all_day"], id="all_day")
+                yield Checkbox("Remind me", self.remind_on, id="remind_on", disabled=v["all_day"])
+                yield VimInput(self.remind_text, id="remind", placeholder="10m, 2h",
+                               disabled=v["all_day"] or not self.remind_on)
+                yield Label("before", id="remind-label")
             if self.mode != "one":
                 options = [(label, key) for key, (label, _) in REPEATS.items()]
                 if self.repeat == CUSTOM_REPEAT:
@@ -475,8 +471,13 @@ class EventForm(ModalScreen[dict | None]):
         self.mark_current()
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
-        for field in ("#start", "#end"):
-            self.query_one(field, Input).disabled = event.value
+        all_day = self.query_one("#all_day", Checkbox).value
+        remind_on = self.query_one("#remind_on", Checkbox)
+        if event.checkbox.id == "all_day":
+            for field in ("#start", "#end"):
+                self.query_one(field, Input).disabled = all_day
+            remind_on.disabled = all_day  # reminders are for timed events
+        self.query_one("#remind", Input).disabled = all_day or not remind_on.value
         fields = self.fields()
         self.current = fields.index(event.checkbox) if event.checkbox in fields else self.current
         self.call_after_refresh(self.mark_current)
@@ -502,7 +503,7 @@ class EventForm(ModalScreen[dict | None]):
         if not title:
             error.update("A title is needed.")
             return
-        repeat, until = None, None
+        repeat, until, reminder = None, None, None
         try:
             date = self.values["date"] if self.mode == "series" else parse_date(get("date"))
             all_day = self.query_one("#all_day", Checkbox).value
@@ -510,6 +511,8 @@ class EventForm(ModalScreen[dict | None]):
             if not all_day:
                 start_t = parse_time(get("start"))
                 end_t = parse_time(get("end")) if get("end").strip() else None
+                if self.query_one("#remind_on", Checkbox).value:
+                    reminder = parse_duration(get("remind"))
             if self.mode != "one":
                 repeat = str(self.query_one("#repeat", Select).value)
                 if repeat not in ("none", CUSTOM_REPEAT) and get("until").strip():
@@ -531,7 +534,8 @@ class EventForm(ModalScreen[dict | None]):
         if len(self.calendars) > 1:
             calendar_id = str(self.query_one("#calendar", Select).value)
         self.dismiss(dict(title=title, start=start, end=end, location=get("location").strip(),
-                          notes=get("notes").strip(), calendar=calendar_id, repeat=repeat, until=until))
+                          notes=get("notes").strip(), calendar=calendar_id, repeat=repeat, until=until,
+                          reminder=reminder))
 
 
 class Confirm(ModalScreen[str | None]):
@@ -1114,14 +1118,15 @@ class CalvimApp(App):
         end = (dt.datetime.combine(self.selected, start) + dt.timedelta(hours=1)).time()
         form = EventForm(title="", date=self.selected, start=start, end=end, all_day=False, location="",
                          notes="", calendars=self.store.calendars(), calendar_id=self.default_calendar(),
-                         heading="New event")
+                         heading="New event", remind_text=format_duration(default_reminder()))
         self.push_screen(form, self.save_new)
 
     def save_new(self, result: dict | None) -> None:
         if not result:
             return
         self.store.add(result["calendar"], result["title"], result["start"], result["end"],
-                       result["location"], result["notes"], result["repeat"] or "none", result["until"])
+                       result["location"], result["notes"], result["repeat"] or "none", result["until"],
+                       result["reminder"])
         if result["calendar"] != self.config.get("default_calendar"):
             self.config["default_calendar"] = result["calendar"]
             save_config(self.config)
@@ -1160,7 +1165,9 @@ class CalvimApp(App):
                          start=start.time() if not occ.all_day else dt.time(9),
                          end=end.time() if not occ.all_day else dt.time(10), all_day=occ.all_day,
                          location=occ.location, notes=occ.notes, calendars=calendars,
-                         calendar_id=occ.calendar, heading=heading, mode=mode, repeat=repeat, until=until)
+                         calendar_id=occ.calendar, heading=heading, mode=mode, repeat=repeat, until=until,
+                         remind_on=occ.reminder is not None or occ.all_day,
+                         remind_text=format_duration(occ.reminder if occ.reminder is not None else default_reminder()))
 
         def done(result: dict | None) -> None:
             if not result:
@@ -1168,10 +1175,11 @@ class CalvimApp(App):
             try:
                 if mode == "one":
                     self.store.update_one(occ, result["title"], result["start"], result["end"],
-                                          result["location"], result["notes"])
+                                          result["location"], result["notes"], reminder=result["reminder"])
                 else:
                     self.store.update(occ, result["title"], result["start"], result["end"],
-                                      result["location"], result["notes"], result["repeat"], result["until"])
+                                      result["location"], result["notes"], result["repeat"], result["until"],
+                                      reminder=result["reminder"])
             except Exception as err:  # the file changed or vanished under us
                 self.say(f"Couldn't save: {err}")
                 return

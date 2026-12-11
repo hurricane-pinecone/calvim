@@ -116,3 +116,51 @@ def parse_time(text: str) -> dt.time:
 
 def format_time(value: dt.datetime | dt.time) -> str:
     return value.strftime("%H:%M")
+
+
+MAX_REMINDER = dt.timedelta(days=7)
+_UNITS = {"d": 1440, "day": 1440, "days": 1440, "h": 60, "hr": 60, "hrs": 60, "hour": 60, "hours": 60,
+          "m": 1, "min": 1, "mins": 1, "minute": 1, "minutes": 1, "": 1}
+
+
+def parse_duration(text: str) -> dt.timedelta:
+    """How long before: 10, 10m, 2h, 1h30m, 1h 30, 1.5h, 90 min, 1d. A bare number is minutes."""
+    s = text.strip().lower().replace(",", " ")
+    if not s:
+        raise ValueError("a reminder time is needed, like 10m or 2h")
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-z]*)", s)
+    if not parts or re.sub(r"[\d.\sa-z]", "", s) or "".join(n + u for n, u in parts) != s.replace(" ", ""):
+        raise ValueError(f"can't read reminder {text.strip()!r}: try 10m or 2h")
+    minutes = 0.0
+    for number, unit in parts:
+        if unit not in _UNITS:
+            raise ValueError(f"can't read reminder {text.strip()!r}: try 10m or 2h")
+        minutes += float(number) * _UNITS[unit]
+    result = dt.timedelta(minutes=round(minutes))
+    if result > MAX_REMINDER:
+        raise ValueError("reminders can be up to 7 days before")
+    return result
+
+
+def format_duration(value: dt.timedelta) -> str:
+    """10m, 2h, 1h30m, 1d: the form's own shorthand."""
+    minutes = int(value.total_seconds() // 60)
+    if minutes == 0:
+        return "0m"
+    out = ""
+    for size, unit in ((1440, "d"), (60, "h"), (1, "m")):
+        if minutes >= size:
+            out += f"{minutes // size}{unit}"
+            minutes %= size
+    return out
+
+
+def describe_duration(value: dt.timedelta) -> str:
+    """'2 hours', '1 hour 30 minutes', '10 minutes', for notifications."""
+    minutes = max(0, round(value.total_seconds() / 60))
+    words = []
+    for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
+        if minutes >= size:
+            n, minutes = divmod(minutes, size)
+            words.append(f"{n} {unit}{'s' if n != 1 else ''}")
+    return " ".join(words) or "0 minutes"

@@ -109,6 +109,10 @@ EventForm, Confirm, HelpScreen {
 #mode { margin-top: 1; }
 #form Input:disabled { opacity: 50%; }
 #form Checkbox { margin-top: 1; background: transparent; border: none; }
+#flags { height: 3; margin-top: 1; }
+#form #flags Checkbox { width: auto; margin: 1 2 0 0; }  /* level with the text inside #remind */
+#form #remind { width: 12; }
+#remind-label { margin: 1 0 0 1; color: $text-muted; }
 #form Select { margin-top: 0; }
 
 #error { color: $error; margin-top: 1; height: auto; }

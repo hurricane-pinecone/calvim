@@ -247,7 +247,7 @@ async def main():
         await pilot.press("G")
         await pilot.pause()
         check("G goes to the last field", form.fields()[form.current].id == "notes")
-        await pilot.press("g", "g", "j", "j", "j", "j", "j", "space")
+        await pilot.press("g", "g", *"jjjjjjj", "space")
         await pilot.pause()
         rep = form.query_one("#repeat")
         check("repeat menu opens from normal mode", rep.expanded)
@@ -298,6 +298,39 @@ async def main():
         await pilot.pause()
         check("stop repeating", bool(app.day_events(today)) and not any(app.day_events(d) for d in days[1:]))
         await pilot.press("escape", "t", "enter", "d", "d", "y")
+        await pilot.pause()
+
+        # Remind me: on by default at 10m, timed events only, editable as 10m / 2h
+        await pilot.press("t", "a")
+        await pilot.pause()
+        form = app.screen
+        check("Remind me ticked, 10m", form.query_one("#remind_on").value and form.query_one("#remind").value == "10m")
+        await pilot.press(*"Standup", "escape", "j", "j", "j", "j", "space")
+        await pilot.pause()
+        check("All day disables Remind me", form.query_one("#remind_on").disabled and form.query_one("#remind").disabled)
+        await pilot.press("space", "j", "j", "c", "c", *"2h", "escape")
+        await pilot.pause()
+        check("cc on the reminder field", form.query_one("#remind").value == "2h")
+        await pilot.press("enter")
+        await pilot.pause()
+        saved = [e for e in app.day_events(today) if e.title == "Standup"]
+        check("saved with a 2h reminder", saved and saved[0].reminder == dt.timedelta(hours=2))
+        check("agenda shows it", "· 2h" in str(app.query_one("#agenda").render()))
+        await pilot.press("enter", "e")
+        await pilot.pause()
+        form = app.screen
+        check("edit shows the reminder", form.query_one("#remind").value == "2h" and form.query_one("#remind_on").value)
+        form.query_one("#remind").value = "abc"
+        await pilot.press("enter")
+        await pilot.pause()
+        check("bad reminder refused", isinstance(app.screen, EventForm) and "reminder" in str(form.query_one("#error").render()).lower())
+        form.query_one("#remind_on").value = False
+        await pilot.pause()
+        check("unticking disables the time", form.query_one("#remind").disabled)
+        await pilot.press("enter")
+        await pilot.pause()
+        check("reminder removed", [e.reminder for e in app.day_events(today) if e.title == "Standup"] == [None])
+        await pilot.press("enter", "d", "d", "y")
         await pilot.pause()
 
         await pilot.press("?")

@@ -73,6 +73,27 @@ are kept as they are.
 | an event in the right-hand panel | select it |
 | an event, twice | edit it |
 
+## Notifications
+
+Timed events can remind you before they start. The form's **Remind me** box is
+ticked for new events, 10 minutes before; type how long before as `10m`,
+`2h`, `1h30m` or `1d` (up to 7 days), or untick it for no reminder. All-day
+events don't have reminders. The day panel shows an event's reminder after its
+time, like `09:00–09:15 · 10m`. Reminders are saved in the event's `.ics` file
+as a standard alarm, so other calendar apps see them too.
+
+Turn on the background job that sends them, once:
+
+```
+calvim notifications on       # or: off, status
+```
+
+It checks every minute whether calvim is open or not: a systemd user timer on
+Linux, a launchd agent on macOS. If the computer was asleep when a reminder
+was due, you're told on waking, as long as the event hasn't started. Set
+`default_reminder = "15m"` in `~/.config/calvim/config.toml` to change what new
+events start with.
+
 ## Holidays
 
 Public holidays (and, where the data has them, school holidays) appear
@@ -92,7 +113,8 @@ is saved in `~/.config/calvim/config.toml`.
 | Path | What |
 |---|---|
 | `~/.local/share/calvim/calendars/` | events, one `.ics` file each (works with khal too) |
-| `~/.config/calvim/config.toml` | settings: holiday region, default calendar |
+| `~/.config/calvim/config.toml` | settings: holiday region, default reminder |
+| `~/.local/state/calvim/notified.json` | which notifications were already sent |
 
 On Omarchy, colours come from the current theme and change when it does.
 Elsewhere calvim uses a dark palette of its own.
@@ -109,6 +131,7 @@ Elsewhere calvim uses a dark palette of its own.
 python3 -m venv .venv && .venv/bin/pip install -e .
 .venv/bin/python tests/test_store.py
 .venv/bin/python tests/test_app.py
+.venv/bin/python tests/test_notify.py
 ```
 
 ## Licence

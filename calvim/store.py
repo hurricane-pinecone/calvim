@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from dateutil.rrule import rrulestr
+from icalendar import Alarm as IAlarm
 from icalendar import Calendar as ICalendar
 from icalendar import Event as IEvent
 
@@ -34,6 +35,8 @@ REPEATS = {
     "monthly": ("Every month", {"FREQ": "MONTHLY"}),
     "yearly": ("Every year", {"FREQ": "YEARLY"}),
 }
+KEEP = object()  # "leave the reminder as it is" when updating
+NO_REMINDER_FLAG = "X-CALVIM-NO-REMINDER"  # one occurrence with its series' reminder turned off
 CUSTOM_REPEAT = "custom"  # a rule calvim didn't write (e.g. from Google): kept as it is
 
 
@@ -75,6 +78,11 @@ class Occurrence:
     notes: str = ""
     recurring: bool = False
     recurrence_id: dt.datetime | dt.date | None = None
+    reminders: tuple[dt.timedelta, ...] = ()  # how long before the start, soonest first
+
+    @property
+    def reminder(self) -> dt.timedelta | None:
+        return self.reminders[0] if self.reminders else None
 
     def start_dt(self) -> dt.datetime:
         return as_local_datetime(self.start)
@@ -191,6 +199,44 @@ class Store:
                         entry.path = path
         return list(series.values())
 
+    @staticmethod
+    def _alarms(event: IEvent) -> list[dt.timedelta]:
+        """Reminders set relative to the start: TRIGGER:-PT10M is 10 minutes before."""
+        out = []
+        for alarm in event.subcomponents:
+            if alarm.name != "VALARM":
+                continue
+            trigger = alarm.get("TRIGGER")
+            value = getattr(trigger, "dt", None)
+            if not isinstance(value, dt.timedelta):
+                continue  # absolute times are rare; skipped
+            if str(trigger.params.get("RELATED", "START")).upper() != "START":
+                continue
+            if value <= dt.timedelta(0):
+                out.append(-value)
+        return sorted(set(out))
+
+    def _reminders(self, series: _Series, event: IEvent) -> tuple[dt.timedelta, ...]:
+        own = self._alarms(event)
+        if own or event is series.master or event.get(NO_REMINDER_FLAG) is not None or series.master is None:
+            return tuple(own)
+        return tuple(self._alarms(series.master))  # a moved occurrence keeps its series' reminder
+
+    @staticmethod
+    def _set_reminder(event: IEvent, reminder: dt.timedelta | None, title: str) -> None:
+        event.subcomponents = [c for c in event.subcomponents if c.name != "VALARM"]
+        if NO_REMINDER_FLAG in event:
+            del event[NO_REMINDER_FLAG]
+        if reminder is None:
+            if event.get("RECURRENCE-ID") is not None:
+                event.add(NO_REMINDER_FLAG, "TRUE")
+            return
+        alarm = IAlarm()
+        alarm.add("ACTION", "DISPLAY")
+        alarm.add("DESCRIPTION", title or "Reminder")
+        alarm.add("TRIGGER", -reminder)
+        event.add_component(alarm)
+
     def _occurrence(self, series: _Series, event: IEvent, start, end, recurring: bool, rid=None) -> Occurrence:
         all_day = not isinstance(start, dt.datetime)
         return Occurrence(
@@ -200,6 +246,7 @@ class Store:
             end=end if all_day else end.astimezone(LOCAL_TZ),
             all_day=all_day, location=_text(event, "LOCATION"),
             notes=_text(event, "DESCRIPTION"), recurring=recurring, recurrence_id=rid,
+            reminders=() if all_day else self._reminders(series, event),
         )
 
     @staticmethod
@@ -374,7 +421,7 @@ class Store:
         return CUSTOM_REPEAT, until
 
     def add(self, calendar: str, title: str, start, end, location: str = "", notes: str = "",
-            repeat: str = "none", until: dt.date | None = None) -> str:
+            repeat: str = "none", until: dt.date | None = None, reminder: dt.timedelta | None = None) -> str:
         uid = f"{uuid.uuid4()}@calvim"
         cal = ICalendar()
         cal.add("PRODID", "-//calvim//EN")
@@ -388,6 +435,8 @@ class Store:
         self._set(event, "DESCRIPTION", notes)
         if repeat != "none":
             event.add("RRULE", self._rule(repeat, start, until))
+        if reminder is not None and isinstance(start, dt.datetime):
+            self._set_reminder(event, reminder, title)
         self._stamp(event)
         cal.add_component(event)
         self._write(self.root / calendar / f"{uid.split('@')[0]}.ics", cal)
@@ -409,7 +458,7 @@ class Store:
         return None
 
     def update(self, occ: Occurrence, title: str, start, end, location: str, notes: str,
-               repeat: str | None = None, until: dt.date | None = None) -> None:
+               repeat: str | None = None, until: dt.date | None = None, reminder=KEEP) -> None:
         """Edit an event. For a recurring event this edits the whole series,
         moving its time of day but keeping the series' own start date.
         ``repeat`` (a REPEATS key) changes how it repeats; None leaves that alone."""
@@ -440,13 +489,16 @@ class Store:
         event.add("DTEND", end)
         if event.get("RECURRENCE-ID") is None:
             self._set_repeat(cal, event, repeat, until)
+        if reminder is not KEEP:
+            self._set_reminder(event, reminder if isinstance(start, dt.datetime) else None, title)
         self._stamp(event)
         self._write(occ.path, cal)
 
-    def update_one(self, occ: Occurrence, title: str, start, end, location: str, notes: str) -> None:
+    def update_one(self, occ: Occurrence, title: str, start, end, location: str, notes: str,
+                   reminder=KEEP) -> None:
         """Change just this occurrence of a repeating event (the rest stay as they are)."""
         if not occ.recurring or occ.recurrence_id is None:
-            return self.update(occ, title, start, end, location, notes)
+            return self.update(occ, title, start, end, location, notes, reminder=reminder)
         cal = self._load_file(occ.path)
         event = self._find(cal, occ, master=False)
         if event is None:
@@ -466,6 +518,8 @@ class Store:
                 del event[key]
         event.add("DTSTART", start)
         event.add("DTEND", end)
+        if reminder is not KEEP:
+            self._set_reminder(event, reminder if isinstance(start, dt.datetime) else None, title)
         self._stamp(event)
         self._write(occ.path, cal)
 
